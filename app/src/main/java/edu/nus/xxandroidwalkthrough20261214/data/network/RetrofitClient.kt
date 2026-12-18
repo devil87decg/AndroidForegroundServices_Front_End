@@ -17,11 +17,12 @@ object RetrofitClient {
 
     private val okHttpClient: OkHttpClient by lazy {
         val logging = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BODY
+            level = HttpLoggingInterceptor.Level.BASIC
         }
         OkHttpClient.Builder()
             .addInterceptor(logging)
             .connectTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(120, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()
     }
@@ -51,7 +52,7 @@ suspend fun <T> apiCall(block: suspend () -> T): Result<T> = withContext(Dispatc
         throw e
     } catch (e: HttpException) {
         Result.failure(Exception(httpMessage(e)))
-    } catch (e: IOException) {
+    } catch (_: IOException) {
         Result.failure(Exception("Cannot reach server. Is the backend running?"))
     } catch (e: Exception) {
         Result.failure(Exception(e.message ?: "Unexpected error"))

@@ -1,6 +1,5 @@
 package edu.nus.xxandroidwalkthrough20261214
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -25,7 +24,7 @@ class PictureGalleryActivity : AppCompatActivity() {
 
     private val addPhotoLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode == Activity.RESULT_OK) loadPhotos()
+            if (result.resultCode == RESULT_OK) loadPhotos()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +51,10 @@ class PictureGalleryActivity : AppCompatActivity() {
 
         loadPhotos()
     }
+    override fun onResume() {
+        super.onResume()
+        if (userId >= 0) loadPhotos()
+    }
 
     private fun loadPhotos() {
         binding.swipeRefresh.isRefreshing = true
@@ -75,7 +78,7 @@ class PictureGalleryActivity : AppCompatActivity() {
 
         fun newIntent(context: Context, user: User): Intent =
             Intent(context, PictureGalleryActivity::class.java)
-                .putExtra(PictureGalleryActivity.Companion.EXTRA_USER_ID, user.id)
-                .putExtra(PictureGalleryActivity.Companion.EXTRA_USER_NAME, user.fullName)
+                .putExtra(EXTRA_USER_ID, user.id)
+                .putExtra(EXTRA_USER_NAME, user.fullName)
     }
 }

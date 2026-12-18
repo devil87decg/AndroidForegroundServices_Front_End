@@ -1,6 +1,6 @@
 package edu.nus.xxandroidwalkthrough20261214
 
-import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -9,16 +9,12 @@ import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.lifecycle.lifecycleScope
-import edu.nus.xxandroidwalkthrough20261214.data.repository.PhotoRepository
+import androidx.core.content.ContextCompat
 import edu.nus.xxandroidwalkthrough20261214.databinding.ActivityAddPhotoBinding
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import edu.nus.xxandroidwalkthrough20261214.upload.UploadService
 
 class AddPhotoActivity : AppCompatActivity() {
     private lateinit var binding: ActivityAddPhotoBinding
-    private val repository = PhotoRepository()
     private var userId = -1L
     private var selectedUri: Uri? = null
 
@@ -26,10 +22,14 @@ class AddPhotoActivity : AppCompatActivity() {
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
                 selectedUri = uri
-                binding.imagePreview
+                binding.imagePreview.setImageURI(uri)
                 binding.textSelected.text = displayName(uri)
             }
         }
+
+    private val notifPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {/* run either way*/}
+
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,7 +52,12 @@ class AddPhotoActivity : AppCompatActivity() {
         }
         binding.buttonUpload.setOnClickListener { upload() }
 
-
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        ){
+            notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
     private fun upload() {
         val uri = selectedUri
@@ -60,40 +65,18 @@ class AddPhotoActivity : AppCompatActivity() {
             toast(getString(R.string.select_photo_first))
             return
         }
-        setBusy(true)
-        lifecycleScope.launch {
-            val bytes = withContext(Dispatchers.IO) {
-                contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            }
-            if (bytes == null) {
-                toast("Could not read the selected photo")
-                setBusy(false)
-                return@launch
-            }
-            repository.uploadPhoto(
-                userId,
-                displayName(uri),
-                contentResolver.getType(uri),
-                bytes
-            )
-                .onSuccess {
-                    toast(getString(R.string.photo_uploaded))
-                    setResult(Activity.RESULT_OK)
-                    finish()
-                }
-                .onFailure {
-                    toast(it.message)
-                    setBusy(false)
-                }
+        val intent = Intent(this, UploadService::class.java).apply {
+            putExtra(UploadService.EXTRA_USER_ID, userId)
+            clipData = ClipData.newRawUri("photo", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+        ContextCompat.startForegroundService(this, intent)
+        toast("Uploading in the background")
+        setResult(RESULT_OK)
+        finish()
     }
 
-    private fun setBusy(busy: Boolean) {
-        binding.buttonUpload.isEnabled = !busy
-        binding.buttonChoose.isEnabled = !busy
-    }
-
-    private fun displayName(uri: Uri): String =
+      private fun displayName(uri: Uri): String =
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use {
                 if (it.moveToFirst()) it.getString(0) else null
