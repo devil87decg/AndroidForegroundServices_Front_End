@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">Users</string>
+    <string name="add_user">Add user</string>
+    <string name="edit_user">Edit user</string>
+    <string name="full_name">Full name</string>
+    <string name="user_name">Username</string>
+    <string name="password">Password</string>
+    <string name="password_keep_hint">Password (leave empty to keep current)</string>
+    <string name="active">Active</string>
+    <string name="inactive">Inactive</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+    <string name="delete_title">Delete user?</string>
+    <string name="delete_message">Delete %1$s permanently?</string>
+    <string name="empty_users">No users yet. Tap + to add one.</string>
+    <string name="required">Required</string>
+    <string name="retry">Retry</string>
+    <string name="edit">Edit</string>
+    <string name="gallery_title">%1$s\'s photos</string>
+    <string name="empty_photos">No photos yet.</string>
+    <string name="back">Back</string>
+    <string name="add_photo">Add photo</string>
+    <string name="choose_photo">Choose photo</string>
+    <string name="upload">Upload</string>
+    <string name="add_photo_title">Add a photo for %1$s</string>
+    <string name="no_photo_selected">No photo selected</string>
+    <string name="select_photo_first">Choose a photo first</string>
+    <string name="photo_uploaded">Photo uploaded</string>
+</resources>

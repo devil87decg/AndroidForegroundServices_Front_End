@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Foreground Service Photo Upload to Railway: Android Guide</title>
+<style>
+:root{--bg:#f7f7f5;--card:#fff;--ink:#1c1c1a;--mute:#6b6b66;--line:#e3e3de;--acc:#1f6feb;--code:#14161a;--codeink:#e6e6e6;--warn:#b54708;--warnbg:#fff4e5;--ok:#067647;--okbg:#e8f7ee}
+@media (prefers-color-scheme:dark){:root{--bg:#121314;--card:#1a1c1e;--ink:#ececea;--mute:#9a9a94;--line:#2c2f33;--code:#0b0c0d;--warnbg:#2b1d0a;--okbg:#0d2318}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:1400px;width:96%;margin:0 auto;padding:28px 0 80px}
+h1{font-size:28px;margin:0 0 6px}
+h2{font-size:20px;margin:0 0 10px}
+.sub{color:var(--mute);margin:0 0 24px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin:18px 0}
+.step{display:flex;gap:12px;align-items:flex-start;padding:18px 20px}
+.num{flex:0 0 28px!important;width:28px;height:28px;min-width:28px;max-width:28px;font-size:14px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;font-weight:700;margin-top:2px}
+.step>div:not(.num){min-width:0;flex:1 1 0}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em;background:rgba(127,127,127,.15);padding:1px 5px;border-radius:4px}
+.codebox{position:relative;margin:12px 0}
+.codebox .lbl{position:absolute;top:0;left:0;font:11px ui-monospace,monospace;color:#9aa;padding:4px 10px;background:#23262b;border-radius:8px 0 8px 0}
+.codebox button{position:absolute;top:6px;right:6px;font:12px system-ui;background:#2d3238;color:#ddd;border:0;border-radius:6px;padding:4px 10px;cursor:pointer}
+.codebox button:hover{background:#3a4047}
+pre{margin:0;max-width:100%;background:var(--code);color:var(--codeink);padding:30px 16px 14px;border-radius:8px;overflow:auto;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+.note{border-left:4px solid var(--warn);background:var(--warnbg);padding:10px 14px;border-radius:6px;margin:12px 0;font-size:.95em}
+.good{border-left-color:var(--ok);background:var(--okbg)}
+table{border-collapse:collapse;width:100%;font-size:.93em}
+th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+th{background:rgba(127,127,127,.1)}
+ul{padding-left:20px} li{margin:4px 0}
+.tag{display:inline-block;font-size:12px;background:rgba(31,111,235,.12);color:var(--acc);padding:1px 8px;border-radius:99px;margin-left:6px}
+nav a{color:var(--acc);text-decoration:none;margin-right:12px;font-size:.92em}
+.check li{list-style:none;margin-left:-20px}
+.check li:before{content:"\2610  "}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Upload Photos to Railway with an Android Foreground Service</h1>
+<p class="sub">Built around your project <code>xxAndroidWalkthrough20261214</code> (package <code>edu.nus.xxandroidwalkthrough20261214</code>, minSdk 30, targetSdk 37, Retrofit + OkHttp + Glide).</p>
+
+<div class="card">
+<h2>How I mapped your request</h2>
+<table>
+<tr><th>Role</th><td>Android engineer</td></tr>
+<tr><th>Context</th><td>Existing app: <code>MainActivity</code> (users) &rarr; <code>PictureGalleryActivity</code> &rarr; <code>AddPhotoActivity</code>. Uploads go through <code>PhotoRepository.uploadPhoto()</code> &rarr; <code>PhotoApiService.uploadPhotos()</code> (multipart, field <code>files</code>) to <code>BuildConfig.BASE_URL</code> = <code>http://10.0.2.2:8080/</code> (emulator-only).</td></tr>
+<tr><th>Task</th><td>Move the upload into a foreground service so it survives the user leaving the screen, and point the app at a backend deployed on Railway.</td></tr>
+<tr><th>Format</th><td>This HTML page: numbered steps, paste-ready code, pitfalls, test checklist.</td></tr>
+</table>
+<div class="note"><b>Assumption (confidence: moderate).</b> I did not see your backend source. I assume it is the server already serving <code>GET/POST /api/users/{userId}/photos</code> and <code>/api/...</code> image URLs. Step 1 is generic enough for any Docker/Java/Node/Python backend on Railway.</div>
+<nav><a href="#s1">1 Railway</a><a href="#s2">2 Base URL</a><a href="#s3">3 Manifest</a><a href="#s4">4 Service</a><a href="#s5">5 Activity</a><a href="#s6">6 Test</a><a href="#pit">Pitfalls</a></nav>
+</div>
+
+<div class="card" style="border-color:var(--warn)">
+<h2>Read this first: two things your current code gets wrong</h2>
+<ul>
+<li><b>Uploads die with the screen.</b> <code>AddPhotoActivity.upload()</code> runs on <code>lifecycleScope</code>. Leave the activity or let the process be killed and the request is cancelled. That is the problem the service fixes.</li>
+<li><b>Logging will wreck photo uploads.</b> <code>RetrofitClient</code> uses <code>HttpLoggingInterceptor.Level.BODY</code>. For multipart photos it buffers the whole body into the log, burns memory, and replays <code>writeTo()</code>. Drop it to <code>BASIC</code> (Step 2).</li>
+<li><b>Minor:</b> in <code>pickImage</code> the line <code>binding.imagePreview</code> does nothing, so the preview never shows. Replace it with <code>binding.imagePreview.setImageURI(uri)</code>.</li>
+</ul>
+<div class="note good"><b>Honest design note.</b> Android 15+ caps a <code>dataSync</code> foreground service at about 6 hours per 24h, and for a plain "user taps upload" transfer Google actually recommends WorkManager with a user-initiated data transfer job. You asked for a foreground service, which is fine for photo batches measured in minutes. For a production app, WorkManager retries and survives reboots; a bare service does not.</div>
+</div>
+
+<div class="card step" id="s1"><div class="num">1</div><div>
+<h2>Deploy the backend to Railway</h2>
+<ol>
+<li>Push your backend project to a GitHub repository.</li>
+<li>On railway.com: <b>New Project &rarr; Deploy from GitHub repo</b>, choose the repo. Railway detects the build (Dockerfile, Gradle/Maven, Node, etc.).</li>
+<li><b>Port:</b> Railway injects a <code>PORT</code> environment variable. Your server must listen on it, not a hard-coded 8080. Spring Boot example below.</li>
+<li><b>Public URL:</b> service <b>Settings &rarr; Networking &rarr; Generate Domain</b>. You get something like <code>https://your-app.up.railway.app</code>. That is HTTPS, which Android accepts without cleartext config.</li>
+<li><b>Persistent storage:</b> the container filesystem is ephemeral. Every redeploy wipes uploaded photos unless you either add a <b>Volume</b> (service &rarr; Settings/right-click canvas &rarr; Volume, mount e.g. <code>/data</code>) and write files there, or store bytes in a Railway Postgres database or S3-compatible bucket.</li>
+<li>Check it in a browser or with curl before touching Android: <code>curl https://your-app.up.railway.app/api/users/1/photos</code>.</li>
+</ol>
+<div class="codebox"><span class="lbl">application.properties (if Spring Boot)</span><button>Copy</button><script type="text/plain">server.port=${PORT:8080}
+spring.servlet.multipart.max-file-size=20MB
+spring.servlet.multipart.max-request-size=25MB
+# upload directory = the Railway Volume mount path
+app.upload-dir=${UPLOAD_DIR:/data/uploads}</script></div>
+<div class="note">Photo URLs your API returns are relative (<code>Photo.url</code> is concatenated onto <code>BASE_URL</code> in <code>PhotoRepository.imageUrl</code>), so nothing else in the app needs to know the Railway host.</div>
+</div></div>
+
+<div class="card step" id="s2"><div class="num">2</div><div>
+<h2>Make the base URL per build type</h2>
+<p>Keep the emulator URL for debug, use Railway for release. In <code>app/build.gradle.kts</code>, delete the <code>buildConfigField</code> in <code>defaultConfig</code> and add these inside <code>buildTypes</code>:</p>
+<div class="codebox"><span class="lbl">app/build.gradle.kts</span><button>Copy</button><script type="text/plain">buildTypes {
+    debug {
+        buildConfigField("String", "BASE_URL", "\"http://10.0.2.2:8080/\"")
+    }
+    release {
+        buildConfigField("String", "BASE_URL", "\"https://YOUR-APP.up.railway.app/\"")
+        optimization {
+            enable = true
+            packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
+        }
+    }
+}</script></div>
+<p>Want to hit Railway from a debug build on a real phone? Put the Railway URL in <code>debug</code> as well. The trailing slash is mandatory for Retrofit.</p>
+<p>In <code>RetrofitClient.kt</code>, change the logger and give uploads room:</p>
+<div class="codebox"><span class="lbl">RetrofitClient.kt</span><button>Copy</button><script type="text/plain">val logging = HttpLoggingInterceptor().apply {
+    level = HttpLoggingInterceptor.Level.BASIC   // was BODY
+}
+OkHttpClient.Builder()
+    .addInterceptor(logging)
+    .connectTimeout(15, TimeUnit.SECONDS)
+    .writeTimeout(120, TimeUnit.SECONDS)         // photos on slow mobile data
+    .readTimeout(60, TimeUnit.SECONDS)
+    .build()</script></div>
+<div class="note">Before release, remove <code>android:usesCleartextTraffic="true"</code> and <code>ACCESS_LOCAL_NETWORK</code> from the manifest, or restrict them to a debug-only manifest at <code>app/src/debug/AndroidManifest.xml</code>. Railway is HTTPS only.</div>
+</div></div>
+
+<div class="card step" id="s3"><div class="num">3</div><div>
+<h2>Declare permissions and the service in the manifest</h2>
+<p>Add above <code>&lt;application&gt;</code>, and the <code>&lt;service&gt;</code> inside it:</p>
+<div class="codebox"><span class="lbl">AndroidManifest.xml</span><button>Copy</button><script type="text/plain"><uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+<!-- inside <application> -->
+<service
+    android:name=".upload.UploadService"
+    android:exported="false"
+    android:foregroundServiceType="dataSync" /></script></div>
+<ul>
+<li>Since Android 14 (API 34) a foreground service <b>must</b> declare a type, and you must hold the matching <code>FOREGROUND_SERVICE_*</code> permission or the app crashes with <code>SecurityException</code>/<code>MissingForegroundServiceTypeException</code>.</li>
+<li><code>dataSync</code> is the correct type for uploading files.</li>
+</ul>
+</div></div>
+
+<div class="card step" id="s4"><div class="num">4</div><div>
+<h2>Write the foreground service</h2>
+<p>Create the package <code>edu.nus.xxandroidwalkthrough20261214.upload</code> and add <code>UploadService.kt</code>. It reuses your existing <code>RetrofitClient.photoApi</code> and <code>apiCall</code>, streams each file from its <code>Uri</code> (no <code>readBytes()</code> into memory like the current activity does), shows a notification with progress and a Cancel button, and stops itself when done.</p>
+<div class="codebox"><span class="lbl">upload/UploadService.kt</span><button>Copy</button><script type="text/plain">package edu.nus.xxandroidwalkthrough20261214.upload
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.os.IBinder
+import android.provider.OpenableColumns
+import androidx.core.app.NotificationCompat
+import edu.nus.xxandroidwalkthrough20261214.data.model.Photo
+import edu.nus.xxandroidwalkthrough20261214.data.network.RetrofitClient
+import edu.nus.xxandroidwalkthrough20261214.data.network.apiCall
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
+import okio.BufferedSink
+import okio.source
+
+class UploadService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_CANCEL) {
+            job?.cancel()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val userId = intent?.getLongExtra(EXTRA_USER_ID, -1L) ?: -1L
+        val clip = intent?.clipData
+        val uris = (0 until (clip?.itemCount ?: 0)).mapNotNull { clip?.getItemAt(it)?.uri }
+
+        // Android requires startForeground() within ~5s of startForegroundService(),
+        // even if we are about to bail out, so always call it first.
+        createChannel()
+        startForeground(
+            NOTIF_ID,
+            progressNotification("Preparing upload...", 0, uris.size.coerceAtLeast(1)),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        )
+
+        if (userId < 0 || uris.isEmpty()) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        job?.cancel()
+        job = scope.launch {
+            var failed = 0
+            var lastError: String? = null
+            uris.forEachIndexed { i, uri ->
+                notify(progressNotification("Uploading photo ${i + 1} of ${uris.size}", i, uris.size))
+                uploadOne(userId, uri).onFailure { failed++; lastError = it.message }
+            }
+            val ok = uris.size - failed
+            val text = if (failed == 0) "$ok photo(s) uploaded"
+                       else "$ok uploaded, $failed failed: ${lastError ?: "unknown error"}"
+            // keep a result notification after the service stops
+            stopForeground(STOP_FOREGROUND_DETACH)
+            notify(doneNotification(text))
+            stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+
+    private suspend fun uploadOne(userId: Long, uri: Uri): Result<List<Photo>> = apiCall {
+        val resolver = contentResolver
+        val mediaType = resolver.getType(uri)?.toMediaTypeOrNull()
+        val body = object : RequestBody() {
+            override fun contentType() = mediaType
+            override fun writeTo(sink: BufferedSink) {
+                resolver.openInputStream(uri)!!.source().use { sink.writeAll(it) }
+            }
+        }
+        val part = MultipartBody.Part.createFormData("files", displayName(uri), body)
+        RetrofitClient.photoApi.uploadPhotos(userId, listOf(part))
+    }
+
+    private fun displayName(uri: Uri): String =
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "photo.jpg"
+
+    private fun progressNotification(text: String, done: Int, total: Int): Notification {
+        val cancel = PendingIntent.getService(
+            this, 0,
+            Intent(this, UploadService::class.java).setAction(ACTION_CANCEL),
+            PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("Uploading photos")
+            .setContentText(text)
+            .setProgress(total, done, false)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .addAction(0, "Cancel", cancel)
+            .build()
+    }
+
+    private fun doneNotification(text: String): Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+            .setContentTitle("Upload finished")
+            .setContentText(text)
+            .setAutoCancel(true)
+            .build()
+
+    private fun notify(n: Notification) =
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, n)
+
+    private fun createChannel() {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Photo uploads", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_USER_ID = "user_id"
+        const val ACTION_CANCEL = "edu.nus.xxandroidwalkthrough20261214.CANCEL_UPLOAD"
+        private const val CHANNEL_ID = "photo_uploads"
+        private const val NOTIF_ID = 1001
+    }
+}</script></div>
+<div class="note"><b>Why the URI travels in <code>clipData</code> with a read grant.</b> The Photo Picker gives the activity a temporary permission to the <code>content://</code> URI. Passing it as a plain extra to a service loses that access. Putting it in <code>clipData</code> and setting <code>FLAG_GRANT_READ_URI_PERMISSION</code> hands the permission to the service (Step 5).</div>
+</div></div>
+
+<div class="card step" id="s5"><div class="num">5</div><div>
+<h2>Start the service from <code>AddPhotoActivity</code></h2>
+<p>Three edits.</p>
+<p><b>a) Ask for notification permission</b> (Android 13+). If the user denies it, the service still runs, but the notification is hidden. Add a launcher field:</p>
+<div class="codebox"><span class="lbl">AddPhotoActivity.kt</span><button>Copy</button><script type="text/plain">private val notifPermission =
+    registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* run either way */ }
+
+// in onCreate(), after setContentView:
+if (android.os.Build.VERSION.SDK_INT >= 33 &&
+    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+) {
+    notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+}</script></div>
+<p><b>b) Fix the preview</b> in the picker callback:</p>
+<div class="codebox"><span class="lbl">AddPhotoActivity.kt</span><button>Copy</button><script type="text/plain">if (uri != null) {
+    selectedUri = uri
+    binding.imagePreview.setImageURI(uri)   // replaces the no-op line
+    binding.textSelected.text = displayName(uri)
+}</script></div>
+<p><b>c) Replace the whole <code>upload()</code> body</b> so it hands the work to the service and returns immediately. You can delete <code>setBusy()</code>, <code>repository</code>, and the unused imports (<code>Dispatchers</code>, <code>withContext</code>, <code>PhotoRepository</code>).</p>
+<div class="codebox"><span class="lbl">AddPhotoActivity.kt</span><button>Copy</button><script type="text/plain">private fun upload() {
+    val uri = selectedUri
+    if (uri == null) {
+        toast(getString(R.string.select_photo_first))
+        return
+    }
+    val intent = Intent(this, UploadService::class.java).apply {
+        putExtra(UploadService.EXTRA_USER_ID, userId)
+        clipData = ClipData.newRawUri("photo", uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    ContextCompat.startForegroundService(this, intent)
+    toast("Uploading in the background")
+    setResult(Activity.RESULT_OK)
+    finish()
+}</script></div>
+<p>Imports to add: <code>android.content.ClipData</code>, <code>androidx.core.content.ContextCompat</code>, <code>edu.nus.xxandroidwalkthrough20261214.upload.UploadService</code>.</p>
+<p><b>d) Refresh the gallery when the user returns.</b> The upload finishes after <code>AddPhotoActivity</code> is gone, so <code>RESULT_OK</code> triggers a reload that arrives too early. In <code>PictureGalleryActivity</code> add:</p>
+<div class="codebox"><span class="lbl">PictureGalleryActivity.kt</span><button>Copy</button><script type="text/plain">override fun onResume() {
+    super.onResume()
+    if (userId >= 0) loadPhotos()
+}</script></div>
+<p>Pull-to-refresh already exists (<code>swipeRefresh</code>), so the user can also refresh after the "Upload finished" notification appears. For live refresh, have the service send a local broadcast or write to a shared <code>StateFlow</code>; that is optional polish.</p>
+<p><b>Multiple photos (optional):</b> swap to <code>PickMultipleVisualMedia()</code>, store a <code>List&lt;Uri&gt;</code>, and build the clip with <code>ClipData.newRawUri(...)</code> followed by <code>clip.addItem(ClipData.Item(otherUri))</code> for each extra URI. The service already loops over every item.</p>
+</div></div>
+
+<div class="card step" id="s6"><div class="num">6</div><div>
+<h2>Build and test</h2>
+<ol>
+<li><b>Emulator against local backend:</b> run the debug build, upload one photo, press Home during the upload. The "Uploading photos" notification must stay, then flip to "Upload finished".</li>
+<li><b>Real phone against Railway:</b> set the Railway URL in the build type you run, install via USB, upload on Wi-Fi, then switch to mobile data and repeat.</li>
+<li><b>Prove it is a foreground service:</b> start an upload, swipe the app out of recents. A foreground service keeps running; a coroutine in an activity would not.</li>
+<li><b>Cancel path:</b> tap Cancel in the notification, confirm the notification disappears and no photo appears in Railway.</li>
+<li><b>Logs:</b> <code>adb logcat | grep -i -E "okhttp|UploadService|ForegroundService"</code></li>
+<li><b>Server side:</b> Railway dashboard &rarr; your service &rarr; <b>Deployments &rarr; View logs</b> to see each POST arrive.</li>
+</ol>
+<ul class="check">
+<li>Notification appears within a second of tapping Upload</li>
+<li>Upload continues with the screen off and the app in the background</li>
+<li>Photo is visible in the gallery after refresh and still there after a Railway redeploy (proves the Volume or database works)</li>
+<li>Release build talks HTTPS with no cleartext flag</li>
+</ul>
+</div></div>
+
+<div class="card" id="pit">
+<h2>Pitfalls that will bite you</h2>
+<table>
+<tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+<tr><td><code>ForegroundServiceStartNotAllowedException</code></td><td>Starting a foreground service while the app is in the background (Android 12+)</td><td>Start it from the visible activity, as in Step 5. Do not start it from a broadcast receiver or after a delay.</td></tr>
+<tr><td><code>MissingForegroundServiceTypeException</code> / <code>SecurityException</code></td><td>Type or <code>FOREGROUND_SERVICE_DATA_SYNC</code> permission missing in the manifest</td><td>Step 3, both the permission and <code>foregroundServiceType</code>.</td></tr>
+<tr><td><code>ForegroundServiceDidNotStartInTimeException</code></td><td><code>startForeground()</code> not reached within about 5 seconds</td><td>The service calls it first thing in <code>onStartCommand</code>. Keep any heavy work after it.</td></tr>
+<tr><td>No notification visible but upload works</td><td><code>POST_NOTIFICATIONS</code> denied or channel blocked</td><td>Expected behaviour, not a crash. Re-enable in Settings &rarr; Apps &rarr; Notifications.</td></tr>
+<tr><td><code>SecurityException: Permission Denial ... content://</code></td><td>URI permission not passed to the service</td><td>Use <code>clipData</code> plus <code>FLAG_GRANT_READ_URI_PERMISSION</code>, not <code>putExtra(uri)</code>.</td></tr>
+<tr><td>"Cannot reach server" in release build</td><td>Cleartext URL, missing trailing slash, or Railway domain not generated</td><td>Use <code>https://</code>, keep the trailing <code>/</code>, test with curl first.</td></tr>
+<tr><td>HTTP 413 or 500 on large photos</td><td>Server multipart limit (Spring default is 1 MB per file)</td><td>Raise <code>max-file-size</code> and <code>max-request-size</code> (Step 1).</td></tr>
+<tr><td>Photos vanish after a deploy</td><td>Container filesystem is ephemeral</td><td>Mount a Railway Volume, or use Postgres/S3 storage.</td></tr>
+<tr><td>Upload stops after hours</td><td>Android 15+ 6-hour limit for <code>dataSync</code></td><td>Irrelevant for photo batches. For long jobs, switch to WorkManager.</td></tr>
+</table>
+</div>
+
+<div class="card">
+<h2>What this does not give you (confidence: high)</h2>
+<ul>
+<li><b>No retry after failure or reboot.</b> <code>START_NOT_STICKY</code> plus no persistence means a killed upload is lost. WorkManager with network constraints is the production answer.</li>
+<li><b>No per-byte progress.</b> The bar moves per photo. A progress-reporting <code>RequestBody</code> wrapper is about 20 more lines if you want it.</li>
+<li><b>No auth.</b> Anyone who learns your Railway URL and a user id can post photos. Add a token before this leaves coursework.</li>
+</ul>
+</div>
+
+</div>
+<script>
+document.querySelectorAll('script[type="text/plain"]').forEach(function(s){
+  var box=s.parentNode, pre=document.createElement('pre'), code=document.createElement('code');
+  code.textContent=s.textContent.replace(/^\n/,'');
+  pre.appendChild(code); box.appendChild(pre);
+  var b=box.querySelector('button');
+  if(b){b.addEventListener('click',function(){
+    navigator.clipboard.writeText(code.textContent).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1200)});
+  });}
+});
+</script>
+</body>
+</html>
